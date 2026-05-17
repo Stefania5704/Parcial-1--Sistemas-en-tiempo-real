@@ -30,12 +30,16 @@
  *       Estado 1: VERDE
  *       Estado 2: AZUL
  *       Estado 3: BLANCO (R+G+B)
- *   - El potenciómetro controla la intensidad (duty cycle) del color
- *     activo en tiempo real.
+ *   - El potenciómetro controla la intensidad (duty cycle) del color activo.
+ *   - Al girar el potenciómetro al mínimo el LED se apaga completamente.
  *
  * Control UART (115200 baud):
  *   SET_R <min> <max> / SET_G / SET_B  — límites del LED #1
  *   READ_TEMP / READ_POT / READ_LED_VALUES / HELP
+ *
+ * Logs en terminal:
+ *   - LED #1: cada 2000 ms
+ *   - LED #2: cada 2000 ms (log periódico) + inmediato al pulsar botón
  */
 
 #include <stdio.h>
@@ -56,8 +60,8 @@ static const char *TAG = "MAIN";
 #define TEMP_MAX    35.0f   /* °C → por encima: rojo puro  */
 
 /* ── Períodos de actualización ──────────────────────────────────────── */
-#define LOOP_PERIOD_MS          20    /* período base del loop principal */
-#define LED_UPDATE_PERIOD_MS    500   /* actualizar LED #1 cada 500 ms   */
+#define LOOP_PERIOD_MS          20      /* período base del loop principal */
+#define LED1_UPDATE_PERIOD_MS   2000    /* actualizar LED #1 y log cada 2 s */
 
 void app_main(void)
 {
@@ -105,15 +109,15 @@ void app_main(void)
     button_led_module_t btn_led;
     button_led_module_init(&btn_led);
 
-    /* ── 5. Contador para actualizar LED #1 cada LED_UPDATE_PERIOD_MS── */
-    uint32_t ticks_since_led_update = 0;
-    const uint32_t led_update_ticks = LED_UPDATE_PERIOD_MS / LOOP_PERIOD_MS;
+    /* ── 5. Contador para actualizar LED #1 cada LED1_UPDATE_PERIOD_MS─ */
+    uint32_t ticks_since_led1_update = 0;
+    const uint32_t led1_update_ticks = LED1_UPDATE_PERIOD_MS / LOOP_PERIOD_MS;
 
     ESP_LOGI(TAG, "Sistema listo.");
-    ESP_LOGI(TAG, "  LED #1 (temperatura): rango %.0f–%.0f C", TEMP_MIN, TEMP_MAX);
-    ESP_LOGI(TAG, "  LED #2 (botón): GPIO%d  R/G/B/Blanco según pulsaciones",
+    ESP_LOGI(TAG, "  LED #1 (temperatura): rango %.0f-%.0f C", TEMP_MIN, TEMP_MAX);
+    ESP_LOGI(TAG, "  LED #2 (boton): GPIO%d  ROJO/VERDE/AZUL/BLANCO",
              (int)BTN_GPIO);
-    ESP_LOGI(TAG, "  Potenciómetro: controla intensidad del LED #2");
+    ESP_LOGI(TAG, "  Potenciometro: controla intensidad del LED #2");
 
     /* ── 6. Loop principal ──────────────────────────────────────────── */
     while (1) {
@@ -122,13 +126,14 @@ void app_main(void)
 
         /* ── 6b. Procesar botón + potenciómetro → LED #2 ────────────── */
         /*        Se ejecuta en CADA iteración (cada 20 ms) para tener
-         *        respuesta ágil al botón y actualización fluida del POT  */
+         *        respuesta ágil al botón y actualización fluida del POT.
+         *        El log interno solo imprime cada 2000 ms.              */
         button_led_module_process(&btn_led, &adc);
 
-        /* ── 6c. Actualizar color LED #1 según temperatura (cada 500ms) */
-        ticks_since_led_update++;
-        if (ticks_since_led_update >= led_update_ticks) {
-            ticks_since_led_update = 0;
+        /* ── 6c. Actualizar color LED #1 según temperatura (cada 2 s) ─ */
+        ticks_since_led1_update++;
+        if (ticks_since_led1_update >= led1_update_ticks) {
+            ticks_since_led1_update = 0;
 
             int ntc_raw, ntc_mv;
             adc_module_read_ntc(&adc, &ntc_raw, &ntc_mv);
@@ -136,15 +141,11 @@ void app_main(void)
 
             set_led_rgb_by_temperature(&led_rgb, temp, TEMP_MIN, TEMP_MAX);
 
-            ESP_LOGI(TAG, "LED1 | T=%.2f°C  V=%dmV  raw=%d  "
-                          "R=%lu G=%lu B=%lu",
-                     temp, ntc_mv, ntc_raw,
+            ESP_LOGI(TAG, "LED1 | T=%.2f C  V=%d mV  R=%lu G=%lu B=%lu",
+                     temp, ntc_mv,
                      led_rgb.led_red.duty,
                      led_rgb.led_green.duty,
                      led_rgb.led_blue.duty);
-
-            ESP_LOGI(TAG, "LED2 | Estado: %-15s  POT → duty variable",
-                     button_led_state_name(btn_led.state));
         }
 
         /* ── Ceder CPU al scheduler FreeRTOS cada 20 ms ─────────────── */
